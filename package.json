@@ -1,0 +1,37 @@
+{
+  "name": "str8-path",
+  "version": "0.1.0",
+  "description": "Central path-finding through a polygon via its straight skeleton — built on str8 (CGAL/WASM) and JSTS.",
+  "type": "module",
+  "license": "MIT",
+  "author": "matthewjacobson",
+  "main": "./src/index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "index.d.ts"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "straight-skeleton",
+    "pathfinding",
+    "medial-axis",
+    "polygon",
+    "jsts",
+    "geometry",
+    "routing"
+  ],
+  "dependencies": {
+    "@matthewjacobson/str8": "^0.2.0",
+    "jsts": "^2.12.1"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
