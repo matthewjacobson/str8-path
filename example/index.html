@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>str8-path — central paths between regions</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0; font: 14px/1.5 system-ui, sans-serif;
+        background: #0e1116; color: #e6edf3;
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      header { padding: 14px 20px; border-bottom: 1px solid #30363d; flex: none; }
+      h1 { font-size: 16px; margin: 0; }
+      header p { margin: 4px 0 0; color: #8b949e; font-size: 13px; }
+      header code { background: #161b22; border: 1px solid #30363d; border-radius: 5px; padding: 1px 5px; }
+      .toolbar {
+        flex: none; display: flex; align-items: center; gap: 18px;
+        padding: 12px 20px; border-bottom: 1px solid #30363d; flex-wrap: wrap;
+      }
+      label.field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #8b949e; }
+      select { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 7px 10px; font: inherit; }
+      input[type='range'] { width: 140px; accent-color: #58a6ff; }
+      .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #8b949e; user-select: none; }
+      #info { font-size: 13px; color: #8b949e; }
+      #info b { color: #e6edf3; font-weight: 600; }
+      .spacer { flex: 1; }
+      button { background: rgba(22,27,34,0.9); border: 1px solid #30363d; color: #e6edf3; border-radius: 6px; cursor: pointer; }
+      .zoom-btn { width: 34px; height: 34px; padding: 0; font-size: 18px; line-height: 1; }
+      .canvas-wrap { position: relative; flex: 1; min-height: 0; background: #0e1116; }
+      canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+      canvas.grabbing { cursor: grabbing; }
+      .overlay { position: absolute; display: flex; }
+      .hint { top: 10px; right: 12px; color: #6e7681; font-size: 12px; background: rgba(13,17,23,0.72); border: 1px solid #30363d; border-radius: 6px; padding: 4px 8px; pointer-events: none; }
+      .legend { right: 12px; bottom: 12px; gap: 14px; align-items: center; background: rgba(13,17,23,0.72); border: 1px solid #30363d; border-radius: 6px; padding: 6px 10px; color: #8b949e; font-size: 12px; }
+      .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
+      @media (max-width: 820px) { body { overflow: auto; } .canvas-wrap { height: 60vh; } }
+    </style>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "str8-path": "../src/index.js",
+          "@matthewjacobson/str8": "https://cdn.jsdelivr.net/npm/@matthewjacobson/str8@0.2.0/dist/str8.js",
+          "jsts/dist/jsts.min.js": "https://unpkg.com/jsts@2.12.1/dist/jsts.min.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <h1>str8-path — central paths between regions</h1>
+      <p>A <code>PathFinder</code> over a container polygon routes a path between two regions (JSTS geometries) through the straight skeleton. Drag the regions.</p>
+    </header>
+
+    <div class="toolbar">
+      <label class="field">Container <select id="container"></select></label>
+      <label class="field">Direct ↔ Central <input type="range" id="centrality" min="0" max="100" step="1" value="50" /></label>
+      <label class="field">Region size <input type="range" id="size" min="5" max="16" step="1" value="9" /></label>
+      <label class="check"><input type="checkbox" id="smooth" checked /> smooth</label>
+      <span id="info"></span>
+      <span class="spacer"></span>
+      <button class="zoom-btn" id="fit" title="Fit">⤢</button>
+      <button class="zoom-btn" id="zin" title="Zoom in">+</button>
+      <button class="zoom-btn" id="zout" title="Zoom out">−</button>
+    </div>
+
+    <div class="canvas-wrap" id="wrap">
+      <canvas id="c"></canvas>
+      <div class="overlay hint">drag a region to move it · drag empty space to pan · scroll to zoom</div>
+      <div class="overlay legend">
+        <span><span class="swatch" style="background:#58a6ff;height:3px"></span> container</span>
+        <span><span class="swatch" style="background:#3fb950"></span> region A</span>
+        <span><span class="swatch" style="background:#f0883e"></span> region B</span>
+        <span><span class="swatch" style="background:#e6edf3;height:3px"></span> path</span>
+      </div>
+    </div>
+
+    <script type="module">
+      import { PathFinder, loadJsts } from 'str8-path';
+
+      const $ = (id) => document.getElementById(id);
+      const canvas = $('c');
+      const ctx = canvas.getContext('2d');
+      const info = $('info');
+
+      const BUILTIN = {
+        'L-shape': [[[0, 0], [300, 0], [300, 120], [120, 120], [120, 300], [0, 300]]],
+        Rectangle: [[[0, 0], [360, 0], [360, 220], [0, 220]]],
+        Plus: [[[100, 0], [200, 0], [200, 100], [300, 100], [300, 200], [200, 200], [200, 300], [100, 300], [100, 200], [0, 200], [0, 100], [100, 100]]],
+        'U-shape': [[[0, 0], [80, 0], [80, 220], [220, 220], [220, 0], [300, 0], [300, 300], [0, 300]]],
+      };
+
+      let jsts, gf, C, ring, polyOf;
+
+      // ---- camera ---------------------------------------------------------
+      const cam = { scale: 1, ox: 0, oy: 0 };
+      let dpr = 1, viewDirty = false;
+      const sx = (x) => cam.ox + x * cam.scale, sy = (y) => cam.oy + y * cam.scale;
+      const wx = (px) => (px - cam.ox) / cam.scale, wy = (py) => (py - cam.oy) / cam.scale;
+      function sizeCanvas() {
+        dpr = window.devicePixelRatio || 1;
+        const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      }
+      function fitView() {
+        if (!bounds) return;
+        const W = canvas.clientWidth, H = canvas.clientHeight, pad = 50;
+        const spanX = bounds.maxX - bounds.minX || 1, spanY = bounds.maxY - bounds.minY || 1;
+        cam.scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+        const cx = (bounds.minX + bounds.maxX) / 2, cy = (bounds.minY + bounds.maxY) / 2;
+        cam.ox = W / 2 - cx * cam.scale; cam.oy = H / 2 - cy * cam.scale; viewDirty = false;
+      }
+
+      // ---- state ----------------------------------------------------------
+      let containerRing = null, pf = null, bounds = null, centroidPt = null, span = 1;
+      let A = null, B = null, half = 11, path = null;
+
+      const squareRing = (c) => [[c.cx - half, c.cy - half], [c.cx + half, c.cy - half], [c.cx + half, c.cy + half], [c.cx - half, c.cy + half]];
+      const containsPt = (poly, x, y) => poly.contains(gf.createPoint(C(x, y)));
+      let containerPoly = null;
+      const squareFits = (cx, cy) => containsPt(containerPoly, cx, cy) && squareRing({ cx, cy }).every(([x, y]) => containsPt(containerPoly, x, y));
+
+      function placeRegions() {
+        const N = 14;
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const fit = [];
+          for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+            const cx = bounds.minX + (bounds.maxX - bounds.minX) * (i / N);
+            const cy = bounds.minY + (bounds.maxY - bounds.minY) * (j / N);
+            if (squareFits(cx, cy)) fit.push({ cx, cy });
+          }
+          let best = null;
+          for (let i = 0; i < fit.length; i++) for (let j = i + 1; j < fit.length; j++) {
+            const dd = Math.hypot(fit[i].cx - fit[j].cx, fit[i].cy - fit[j].cy);
+            if (!best || dd > best.dd) best = { dd, a: fit[i], b: fit[j] };
+          }
+          if (best && best.dd > half * 2.2) { A = { ...best.a }; B = { ...best.b }; return; }
+          half *= 0.75;
+        }
+        A = { cx: centroidPt.x, cy: centroidPt.y }; B = { ...A };
+      }
+
+      function loadContainer(key) {
+        containerRing = BUILTIN[key];
+        let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+        for (const [x, y] of containerRing[0]) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+        bounds = { minX: a, minY: b, maxX: c, maxY: d };
+        span = Math.max(c - a, d - b);
+        let cx = 0, cy = 0; for (const [x, y] of containerRing[0]) { cx += x; cy += y; }
+        centroidPt = { x: cx / containerRing[0].length, y: cy / containerRing[0].length };
+        containerPoly = polyOf(containerRing);
+        pf = new PathFinder(containerPoly);          // precompute skeleton once
+        half = (+$('size').value / 100) * span;
+        placeRegions();
+        viewDirty = false; fitView();
+        recompute();
+      }
+
+      function recompute() {
+        const centrality = +$('centrality').value / 100;
+        const smooth = $('smooth').checked;
+        const srcPoly = polyOf([squareRing(A)]);
+        const dstPoly = polyOf([squareRing(B)]);
+        const r = pf.findPath(srcPoly, dstPoly, { centrality, smooth });
+        path = r ? r.points : null;
+        draw();
+        if (!r) { info.innerHTML = 'no path'; return; }
+        const out = [];
+        if (!squareInside(A)) out.push('A');
+        if (!squareInside(B)) out.push('B');
+        const note = out.length ? ` · region ${out.join(' & ')} outside — routing from nearest container point` : '';
+        info.innerHTML = `length <b>${r.length.toFixed(0)}</b> · mean clearance <b>${r.clearance.mean.toFixed(1)}</b>${note}`;
+      }
+      const squareInside = (c) => squareRing(c).every(([x, y]) => containsPt(containerPoly, x, y));
+
+      // ---- draw -----------------------------------------------------------
+      function poly(rings, stroke, fill) {
+        for (const rr of rings) {
+          ctx.beginPath();
+          rr.forEach(([x, y], k) => { const px = sx(x), py = sy(y); k === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); });
+          ctx.closePath();
+          if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+          ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
+        }
+      }
+      function draw() {
+        sizeCanvas();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        if (!containerRing) return;
+
+        // faint skeleton
+        if (pf && pf.skeleton) {
+          const v = pf.skeleton.vertices;
+          ctx.strokeStyle = '#2b313a'; ctx.lineWidth = 1;
+          for (const face of pf.skeleton.faces) {
+            ctx.beginPath();
+            face.forEach((idx, k) => { const px = sx(v[idx * 3]), py = sy(v[idx * 3 + 1]); k === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); });
+            ctx.closePath(); ctx.stroke();
+          }
+        }
+        poly(containerRing, '#58a6ff', null);
+        poly([squareRing(A)], '#3fb950', 'rgba(63,185,80,0.18)');
+        poly([squareRing(B)], '#f0883e', 'rgba(240,136,62,0.18)');
+
+        if (path && path.length > 1) {
+          ctx.setLineDash([5, 5]); ctx.strokeStyle = '#6e7681'; ctx.lineWidth = 1.5;
+          if (!squareInside(A)) { ctx.beginPath(); ctx.moveTo(sx(A.cx), sy(A.cy)); ctx.lineTo(sx(path[0].x), sy(path[0].y)); ctx.stroke(); }
+          if (!squareInside(B)) { ctx.beginPath(); ctx.moveTo(sx(B.cx), sy(B.cy)); ctx.lineTo(sx(path[path.length - 1].x), sy(path[path.length - 1].y)); ctx.stroke(); }
+          ctx.setLineDash([]);
+          ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+          for (const [w, col] of [[7, 'rgba(255,255,255,0.14)'], [3.5, '#e6edf3']]) {
+            ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+            path.forEach((p, k) => { const px = sx(p.x), py = sy(p.y); k === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); });
+            ctx.stroke();
+          }
+          for (const p of [path[0], path[path.length - 1]]) { ctx.fillStyle = '#ffd33d'; ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 4, 0, Math.PI * 2); ctx.fill(); }
+        }
+      }
+
+      // ---- boot -----------------------------------------------------------
+      await PathFinder.init();
+      jsts = await loadJsts();
+      gf = new jsts.geom.GeometryFactory();
+      C = (x, y) => new jsts.geom.Coordinate(x, y);
+      ring = (pts) => gf.createLinearRing([...pts, pts[0]].map(([x, y]) => C(x, y)));
+      polyOf = (rings) => gf.createPolygon(ring(rings[0]), rings.slice(1).map(ring));
+
+      const sel = $('container');
+      for (const k of Object.keys(BUILTIN)) { const o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o); }
+      sel.value = 'L-shape';
+      loadContainer('L-shape');
+
+      // ---- interaction ----------------------------------------------------
+      function pos(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+      const inSquare = (cc, x, y) => Math.abs(x - cc.cx) <= half && Math.abs(y - cc.cy) <= half;
+      let drag = null, dragOff = null, lastX = 0, lastY = 0;
+      canvas.addEventListener('pointerdown', (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        const p = pos(e), gx = wx(p.x), gy = wy(p.y);
+        if (A && inSquare(A, gx, gy)) { drag = 'A'; dragOff = { x: A.cx - gx, y: A.cy - gy }; }
+        else if (B && inSquare(B, gx, gy)) { drag = 'B'; dragOff = { x: B.cx - gx, y: B.cy - gy }; }
+        else { drag = 'view'; canvas.classList.add('grabbing'); lastX = e.clientX; lastY = e.clientY; }
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        if (drag === 'view') { cam.ox += e.clientX - lastX; cam.oy += e.clientY - lastY; lastX = e.clientX; lastY = e.clientY; viewDirty = true; draw(); return; }
+        const p = pos(e), c = { cx: wx(p.x) + dragOff.x, cy: wy(p.y) + dragOff.y };
+        if (drag === 'A') A = c; else B = c;
+        recompute();
+      });
+      const endDrag = () => { if (drag === 'view') canvas.classList.remove('grabbing'); drag = null; };
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+      function zoomAt(mx, my, f) { const gx = wx(mx), gy = wy(my); cam.scale *= f; cam.ox = mx - gx * cam.scale; cam.oy = my - gy * cam.scale; viewDirty = true; draw(); }
+      canvas.addEventListener('wheel', (e) => { e.preventDefault(); const p = pos(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+      canvas.addEventListener('dblclick', () => { viewDirty = false; fitView(); draw(); });
+      $('zin').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.25));
+      $('zout').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.25));
+      $('fit').addEventListener('click', () => { viewDirty = false; fitView(); draw(); });
+      $('container').addEventListener('change', () => loadContainer($('container').value));
+      $('centrality').addEventListener('input', recompute);
+      $('smooth').addEventListener('change', recompute);
+      $('size').addEventListener('input', () => { half = (+$('size').value / 100) * span; recompute(); });
+      new ResizeObserver(() => { sizeCanvas(); if (!viewDirty) fitView(); draw(); }).observe($('wrap'));
+    </script>
+  </body>
+</html>
