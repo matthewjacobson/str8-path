@@ -1,5 +1,10 @@
 # str8-path
 
+[![npm version](https://img.shields.io/npm/v/str8-path.svg)](https://www.npmjs.com/package/str8-path)
+[![license](https://img.shields.io/npm/l/str8-path.svg)](./LICENSE)
+
+**[npm](https://www.npmjs.com/package/str8-path)** · **[live demo](https://matthewjacobson.github.io/str8-path/)** · **[str8 (core)](https://github.com/matthewjacobson/str8)**
+
 Central path-finding through a polygon via its **straight skeleton**.
 
 Give it a container polygon and two endpoints — points, or whole regions — and
